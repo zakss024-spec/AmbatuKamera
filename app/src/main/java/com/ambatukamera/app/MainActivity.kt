@@ -107,6 +107,7 @@ private fun AmbatuCameraScreen() {
     var showControls by remember { mutableStateOf(true) }
     var showGallery by remember { mutableStateOf(false) }
     var photoRatio by remember { mutableStateOf("4:3") }
+    var videoQuality by remember { mutableStateOf("HD") }
     var timerSeconds by remember { mutableIntStateOf(0) }
     var gridEnabled by remember { mutableStateOf(false) }
     var countdownRemaining by remember { mutableIntStateOf(0) }
@@ -166,7 +167,7 @@ private fun AmbatuCameraScreen() {
         if (!granted) Toast.makeText(context, "Video direkam tanpa audio", Toast.LENGTH_SHORT).show()
     }
 
-    DisposableEffect(hasPermission, lens, flashEnabled, photoRatio, lifecycleOwner, previewView) {
+    DisposableEffect(hasPermission, lens, flashEnabled, photoRatio, videoQuality, lifecycleOwner, previewView) {
         if (!hasPermission) {
             onDispose { }
         } else {
@@ -188,7 +189,11 @@ private fun AmbatuCameraScreen() {
                         val recorder = Recorder.Builder()
                             .setQualitySelector(
                                 QualitySelector.from(
-                                    Quality.HD,
+                                    when (videoQuality) {
+                                        "FHD" -> Quality.FHD
+                                        "SD" -> Quality.SD
+                                        else -> Quality.HD
+                                    },
                                     FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                                 )
                             ).build()
@@ -301,6 +306,15 @@ private fun AmbatuCameraScreen() {
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("VIDEO", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                    Spacer(Modifier.width(8.dp))
+                    listOf("SD", "HD", "FHD").forEach { quality ->
+                        TextButton(enabled = !isRecording && !isCapturing, onClick = { videoQuality = quality }) {
+                            Text(quality, color = if (videoQuality == quality) Accent else White, fontSize = 11.sp)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("RATIO", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
                     Spacer(Modifier.width(8.dp))
                     listOf("4:3", "16:9").forEach { ratio ->
@@ -338,7 +352,7 @@ private fun AmbatuCameraScreen() {
         }
 
         if (gridEnabled && hasPermission && !showGallery) {
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize().padding(top = 110.dp, bottom = 210.dp)) {
                 val thirdW = size.width / 3f
                 val thirdH = size.height / 3f
                 for (i in 1..2) {
