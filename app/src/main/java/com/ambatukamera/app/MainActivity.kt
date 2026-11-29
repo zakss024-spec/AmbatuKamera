@@ -29,7 +29,16 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -113,7 +122,7 @@ private fun AmbatuCameraScreen() {
     var countdownRemaining by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
-    val shutterScale by animateFloatAsState(if (isCapturing || isRecording) .9f else 1f, label = "shutter")
+    val shutterScale by animateFloatAsState(if (isCapturing || isRecording) .9f else 1f, animationSpec = tween(220, easing = FastOutSlowInEasing), label = "shutter")
 
     val previewView = remember(context) {
         PreviewView(context).apply {
@@ -290,9 +299,13 @@ private fun AmbatuCameraScreen() {
             GlassIcon(Icons.Default.Tune, "Controls") { showControls = !showControls }
         }
 
-        if (showControls && hasPermission) {
+        AnimatedVisibility(
+            visible = showControls && hasPermission,
+            enter = fadeIn(tween(260)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 10 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 12 }
+        ) {
             Column(
-                Modifier.align(Alignment.Center).padding(horizontal = 34.dp)
+                Modifier.align(Alignment.Center).padding(horizontal = 34.dp).animateContentSize(tween(300, easing = FastOutSlowInEasing))
                     .background(Glass, RoundedCornerShape(24.dp))
                     .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(24.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -351,7 +364,11 @@ private fun AmbatuCameraScreen() {
             }
         }
 
-        if (gridEnabled && hasPermission && !showGallery) {
+        AnimatedVisibility(
+            visible = gridEnabled && hasPermission && !showGallery,
+            enter = fadeIn(tween(320)),
+            exit = fadeOut(tween(220))
+        ) {
             Canvas(Modifier.fillMaxSize().padding(top = 110.dp, bottom = 210.dp)) {
                 val thirdW = size.width / 3f
                 val thirdH = size.height / 3f
@@ -471,7 +488,11 @@ private fun AmbatuCameraScreen() {
                 color = Muted, fontSize = 9.sp, letterSpacing = 1.1.sp
             )
         }
-        if (showGallery) {
+        AnimatedVisibility(
+            visible = showGallery,
+            enter = fadeIn(tween(240)) + slideInVertically(tween(360, easing = FastOutSlowInEasing)) { it / 14 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { it / 16 }
+        ) {
             AmbatuGalleryScreen(onClose = { showGallery = false })
         }
     }
