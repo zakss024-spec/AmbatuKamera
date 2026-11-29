@@ -108,6 +108,7 @@ private fun AmbatuCameraScreen() {
     var isRecording by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
+    var lensTransition by remember { mutableStateOf(false) }
     var exposure by remember { mutableIntStateOf(0) }
     var exposureMin by remember { mutableIntStateOf(-2) }
     var exposureMax by remember { mutableIntStateOf(2) }
@@ -122,6 +123,8 @@ private fun AmbatuCameraScreen() {
     val scope = rememberCoroutineScope()
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     val shutterScale by animateFloatAsState(if (isCapturing || isRecording) .9f else 1f, animationSpec = tween(220, easing = FastOutSlowInEasing), label = "shutter")
+    val smoothZoom by animateFloatAsState(zoom, animationSpec = tween(460, easing = FastOutSlowInEasing), label = "smoothZoom")
+    val lensFade by animateFloatAsState(if (lensTransition) .58f else 0f, animationSpec = tween(220, easing = FastOutSlowInEasing), label = "lensFade")
 
     val previewView = remember(context) {
         PreviewView(context).apply {
@@ -241,10 +244,17 @@ private fun AmbatuCameraScreen() {
         }
     }
 
-    LaunchedEffect(activeCamera, zoom) {
+    LaunchedEffect(activeCamera, smoothZoom) {
         val camera = activeCamera ?: return@LaunchedEffect
         val state = camera.cameraInfo.zoomState.value ?: return@LaunchedEffect
-        camera.cameraControl.setZoomRatio(zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
+        camera.cameraControl.setZoomRatio(smoothZoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
+    }
+
+    LaunchedEffect(lens) {
+        if (lensTransition) {
+            delay(320)
+            lensTransition = false
+        }
     }
 
     LaunchedEffect(activeCamera, exposure) {
@@ -274,6 +284,10 @@ private fun AmbatuCameraScreen() {
                 Spacer(Modifier.height(18.dp))
                 Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Izinkan kamera") }
             }
+        }
+
+        if (lensFade > 0.01f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = lensFade)))
         }
 
         Box(
@@ -475,7 +489,8 @@ private fun AmbatuCameraScreen() {
                 }
 
                 GlassIcon(Icons.Default.FlipCameraAndroid, "Ganti kamera") {
-                    if (!isRecording) {
+                    if (!isRecording && !lensTransition) {
+                        lensTransition = true
                         lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
                         zoom = 1f
                     }
