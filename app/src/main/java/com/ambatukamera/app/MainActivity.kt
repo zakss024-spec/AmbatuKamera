@@ -100,6 +100,7 @@ private fun AmbatuCameraScreen() {
     var exposureMax by remember { mutableIntStateOf(2) }
     var mode by remember { mutableStateOf("FOTO") }
     var showControls by remember { mutableStateOf(true) }
+    var showGallery by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     val shutterScale by animateFloatAsState(if (isCapturing || isRecording) .9f else 1f, label = "shutter")
 
@@ -326,12 +327,7 @@ private fun AmbatuCameraScreen() {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 GlassIcon(Icons.Default.PhotoLibrary, "Galeri") {
-                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                        type = if (mode == "VIDEO") "video/*" else "image/*"
-                        flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    runCatching { context.startActivity(intent) }
-                        .onFailure { Toast.makeText(context, "Aplikasi galeri tidak ditemukan", Toast.LENGTH_SHORT).show() }
+                    if (!isRecording) showGallery = true
                 }
 
                 Box(
@@ -401,6 +397,9 @@ private fun AmbatuCameraScreen() {
                 if (mode == "VIDEO") "TAP TO RECORD  •  TAP AGAIN TO STOP" else "TAP PREVIEW TO FOCUS  •  CAPTURE THE MOMENT",
                 color = Muted, fontSize = 9.sp, letterSpacing = 1.1.sp
             )
+        }
+        if (showGallery) {
+            AmbatuGalleryScreen(onClose = { showGallery = false })
         }
     }
 }
