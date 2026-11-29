@@ -58,6 +58,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -323,8 +324,16 @@ private fun AmbatuCameraScreen() {
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 184.dp)
                     .heightIn(max = 300.dp).verticalScroll(rememberScrollState())
                     .animateContentSize(tween(300, easing = FastOutSlowInEasing))
-                    .background(Glass, RoundedCornerShape(24.dp))
-                    .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(24.dp))
+                    .shadow(22.dp, RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xD936414D), Color(0xA8171D26), Color(0xC92B3039))),
+                        RoundedCornerShape(24.dp)
+                    )
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .12f), Accent.copy(alpha = .24f))),
+                        RoundedCornerShape(24.dp)
+                    )
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -406,8 +415,9 @@ private fun AmbatuCameraScreen() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                Modifier.background(Glass, RoundedCornerShape(24.dp))
-                    .border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(24.dp))
+                Modifier.shadow(16.dp, RoundedCornerShape(24.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xD936414D), Color(0xA8171D26))), RoundedCornerShape(24.dp))
+                    .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .65f), Color.White.copy(alpha = .12f))), RoundedCornerShape(24.dp))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -525,9 +535,10 @@ private fun GlassIcon(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = Glass,
+        color = Color(0xA92A303A),
         contentColor = White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .2f)),
+        shadowElevation = 12.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .72f), Color.White.copy(alpha = .12f)))),
         modifier = Modifier.size(46.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
