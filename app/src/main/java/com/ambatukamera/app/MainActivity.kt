@@ -43,6 +43,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -314,11 +316,13 @@ private fun AmbatuCameraScreen() {
 
         AnimatedVisibility(
             visible = showControls && hasPermission,
-            enter = fadeIn(tween(260)) + slideInVertically(tween(380, easing = FastOutSlowInEasing)) { it / 10 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it / 12 }
+            enter = fadeIn(tween(260)) + slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 }
         ) {
             Column(
-                Modifier.align(Alignment.Center).padding(horizontal = 34.dp).animateContentSize(tween(300, easing = FastOutSlowInEasing))
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 24.dp).padding(bottom = 184.dp)
+                    .heightIn(max = 300.dp).verticalScroll(rememberScrollState())
+                    .animateContentSize(tween(300, easing = FastOutSlowInEasing))
                     .background(Glass, RoundedCornerShape(24.dp))
                     .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(24.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
