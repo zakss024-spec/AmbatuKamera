@@ -12,19 +12,30 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MeteringPoint
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.PendingRecording
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FlipCameraAndroid
@@ -37,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +58,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 private val Ink = Color(0xFF050608)
 private val Glass = Color(0xA820242B)
@@ -69,18 +82,27 @@ private fun AmbatuCameraScreen() {
     var hasPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         hasPermission = it
     }
 
     var lens by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
     var flashEnabled by remember { mutableStateOf(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var recording by remember { mutableStateOf<Recording?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var exposure by remember { mutableIntStateOf(0) }
+    var exposureMin by remember { mutableIntStateOf(-2) }
+    var exposureMax by remember { mutableIntStateOf(2) }
+    var mode by remember { mutableStateOf("FOTO") }
     var showControls by remember { mutableStateOf(true) }
-    val shutterScale by animateFloatAsState(if (isCapturing) .9f else 1f, label = "shutter")
+    var elapsedSeconds by remember { mutableLongStateOf(0L) }
+    val shutterScale by animateFloatAsState(if (isCapturing || isRecording) .9f else 1f, label = "shutter")
+
     val previewView = remember(context) {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -88,38 +110,96 @@ private fun AmbatuCameraScreen() {
         }
     }
 
+    val startVideoRecording: (Boolean) -> Unit = { withAudio ->
+        val video = videoCapture
+        if (video == null || recording != null) {
+            Toast.makeText(context, "Video sedang disiapkan", Toast.LENGTH_SHORT).show()
+        } else {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "AMBATUKAMERA_$stamp.mp4")
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Ambatukamera")
+            }
+            val output = MediaStoreOutputOptions.Builder(
+                context.contentResolver,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            ).setContentValues(values).build()
+            var pending: PendingRecording = video.output.prepareRecording(context, output)
+            if (withAudio) pending = pending.withAudioEnabled()
+            recording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                when (event) {
+                    is VideoRecordEvent.Start -> {
+                        isRecording = true
+                        elapsedSeconds = 0L
+                    }
+                    is VideoRecordEvent.Status -> {
+                        elapsedSeconds = TimeUnit.NANOSECONDS.toSeconds(event.recordingStats.recordedDurationNanos)
+                    }
+                    is VideoRecordEvent.Finalize -> {
+                        isRecording = false
+                        recording = null
+                        if (event.hasError()) {
+                            Toast.makeText(context, "Video gagal disimpan: ${event.error}", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Video tersimpan di Movies/Ambatukamera", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        startVideoRecording(granted)
+        if (!granted) Toast.makeText(context, "Video direkam tanpa audio", Toast.LENGTH_SHORT).show()
+    }
+
     DisposableEffect(hasPermission, lens, flashEnabled, lifecycleOwner, previewView) {
         if (!hasPermission) {
             onDispose { }
         } else {
-            val providerFuture = ProcessCameraProvider.getInstance(context)
-            var cameraProvider: ProcessCameraProvider? = null
+            val future = ProcessCameraProvider.getInstance(context)
+            var providerForCleanup: ProcessCameraProvider? = null
             var disposed = false
-            providerFuture.addListener({
+            future.addListener({
                 if (!disposed) {
                     try {
-                        val provider = providerFuture.get()
-                        cameraProvider = provider
+                        val provider = future.get()
+                        providerForCleanup = provider
                         val selector = CameraSelector.Builder().requireLensFacing(lens).build()
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
-                        }
-                        val capture = ImageCapture.Builder()
+                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                        val image = ImageCapture.Builder()
                             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                             .setFlashMode(if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
                             .build()
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(
+                                QualitySelector.from(
+                                    Quality.HD,
+                                    FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                                )
+                            ).build()
+                        val video = VideoCapture.withOutput(recorder)
                         provider.unbindAll()
-                        val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                        imageCapture = capture
+                        val camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, image, video)
+                        imageCapture = image
+                        videoCapture = video
                         activeCamera = camera
-                        val state = camera.cameraInfo.zoomState.value
-                        if (state != null) zoom = zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                        camera.cameraInfo.zoomState.value?.let { state ->
+                            zoom = zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                        }
+                        val range = camera.cameraInfo.exposureState.exposureCompensationRange
+                        exposureMin = range.lower
+                        exposureMax = range.upper
+                        exposure = 0.coerceIn(range.lower, range.upper)
                         if (flashEnabled && !camera.cameraInfo.hasFlashUnit()) {
                             flashEnabled = false
                             Toast.makeText(context, "Flash tidak tersedia di kamera ini", Toast.LENGTH_SHORT).show()
                         }
                     } catch (error: Exception) {
                         imageCapture = null
+                        videoCapture = null
                         activeCamera = null
                         Toast.makeText(context, "Kamera gagal dibuka: ${error.localizedMessage}", Toast.LENGTH_LONG).show()
                     }
@@ -127,8 +207,10 @@ private fun AmbatuCameraScreen() {
             }, ContextCompat.getMainExecutor(context))
             onDispose {
                 disposed = true
-                cameraProvider?.unbindAll()
+                recording?.stop()
+                providerForCleanup?.unbindAll()
                 imageCapture = null
+                videoCapture = null
                 activeCamera = null
             }
         }
@@ -140,21 +222,32 @@ private fun AmbatuCameraScreen() {
         camera.cameraControl.setZoomRatio(zoom.coerceIn(state.minZoomRatio, state.maxZoomRatio))
     }
 
+    LaunchedEffect(activeCamera, exposure) {
+        val camera = activeCamera ?: return@LaunchedEffect
+        camera.cameraControl.setExposureCompensationIndex(exposure)
+    }
+
     Box(Modifier.fillMaxSize().background(Ink)) {
         if (hasPermission) {
-            AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView })
+            AndroidView(
+                modifier = Modifier.fillMaxSize().pointerInput(activeCamera) {
+                    detectTapGestures { offset ->
+                        val point: MeteringPoint = previewView.meteringPointFactory.createPoint(offset.x, offset.y)
+                        val action = FocusMeteringAction.Builder(point)
+                            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                            .build()
+                        activeCamera?.cameraControl?.startFocusAndMetering(action)
+                    }
+                },
+                factory = { previewView }
+            )
         } else {
-            Column(
-                Modifier.align(Alignment.Center).padding(28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(Modifier.align(Alignment.Center).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("AMBATUKAMERA", color = White, fontSize = 24.sp)
                 Spacer(Modifier.height(10.dp))
                 Text("Izinkan akses kamera untuk mulai memotret.", color = Muted)
                 Spacer(Modifier.height(18.dp))
-                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                    Text("Izinkan kamera")
-                }
+                Button(onClick = { cameraPermission.launch(Manifest.permission.CAMERA) }) { Text("Izinkan kamera") }
             }
         }
 
@@ -167,18 +260,9 @@ private fun AmbatuCameraScreen() {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIcon(
-                icon = when {
-                    !flashEnabled -> Icons.Default.FlashOff
-                    else -> Icons.Default.FlashOn
-                },
-                description = "Flash"
-            ) {
-                if (activeCamera?.cameraInfo?.hasFlashUnit() == true || !flashEnabled) {
-                    flashEnabled = !flashEnabled
-                } else {
-                    Toast.makeText(context, "Flash tidak tersedia", Toast.LENGTH_SHORT).show()
-                }
+            GlassIcon(if (flashEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff, "Flash") {
+                if (activeCamera?.cameraInfo?.hasFlashUnit() == true || !flashEnabled) flashEnabled = !flashEnabled
+                else Toast.makeText(context, "Flash tidak tersedia", Toast.LENGTH_SHORT).show()
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("AMBATUKAMERA", color = White, fontSize = 14.sp, letterSpacing = 2.sp)
@@ -189,43 +273,61 @@ private fun AmbatuCameraScreen() {
 
         if (showControls && hasPermission) {
             Column(
-                Modifier.align(Alignment.Center),
+                Modifier.align(Alignment.Center).padding(horizontal = 34.dp)
+                    .background(Glass, RoundedCornerShape(24.dp))
+                    .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    Modifier.background(Glass, RoundedCornerShape(30.dp))
-                        .border(1.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(30.dp))
-                        .padding(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     listOf(.5f, 1f, 2f).forEach { ratio ->
                         TextButton(onClick = { zoom = ratio }) {
-                            Text(
-                                "${ratio}x",
-                                color = if (kotlin.math.abs(zoom - ratio) < .05f) Accent else White
-                            )
+                            Text("${ratio}x", color = if (kotlin.math.abs(zoom - ratio) < .05f) Accent else White)
                         }
                     }
                 }
+                Text("EXPOSURE  ${if (exposure > 0) "+" else ""}$exposure", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                Slider(
+                    value = exposure.toFloat(),
+                    onValueChange = { exposure = it.toInt() },
+                    valueRange = exposureMin.toFloat()..exposureMax.toFloat(),
+                    steps = (exposureMax - exposureMin - 1).coerceAtLeast(0),
+                    modifier = Modifier.width(190.dp),
+                    colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent)
+                )
             }
         }
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xED000000))))
-                .navigationBarsPadding().padding(horizontal = 24.dp, vertical = 20.dp),
+                .navigationBarsPadding().padding(horizontal = 24.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("FOTO", color = Accent, fontSize = 12.sp, letterSpacing = 2.sp)
-            Spacer(Modifier.height(18.dp))
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.background(Glass, RoundedCornerShape(24.dp))
+                    .border(1.dp, Color.White.copy(alpha = .15f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                listOf("FOTO", "VIDEO").forEach { item ->
+                    TextButton(onClick = { if (!isRecording) mode = item }) {
+                        Text(item, color = if (mode == item) Accent else Muted, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                    }
+                }
+            }
+            if (isRecording) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "●  REC  %02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60),
+                    color = Color(0xFFFF5B5B), fontSize = 11.sp, letterSpacing = 1.5.sp
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 GlassIcon(Icons.Default.PhotoLibrary, "Galeri") {
                     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                        type = "image/*"
+                        type = if (mode == "VIDEO") "video/*" else "image/*"
                         flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                     }
                     runCatching { context.startActivity(intent) }
@@ -235,61 +337,70 @@ private fun AmbatuCameraScreen() {
                 Box(
                     Modifier.size(84.dp).scale(shutterScale)
                         .background(Color.White.copy(alpha = .16f), CircleShape)
-                        .border(1.5.dp, Color.White.copy(alpha = .85f), CircleShape)
-                        .padding(7.dp),
+                        .border(1.5.dp, Color.White.copy(alpha = .85f), CircleShape).padding(7.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Button(
                         onClick = {
-                            val capture = imageCapture
-                            if (capture == null || isCapturing) {
-                                Toast.makeText(context, "Kamera sedang disiapkan", Toast.LENGTH_SHORT).show()
-                            } else {
-                                isCapturing = true
-                                val name = "AMBATUKAMERA_" +
-                                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
-                                val values = ContentValues().apply {
-                                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Ambatukamera")
+                            if (mode == "VIDEO") {
+                                if (isRecording) recording?.stop()
+                                else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    startVideoRecording(true)
+                                } else {
+                                    audioPermission.launch(Manifest.permission.RECORD_AUDIO)
                                 }
-                                val output = ImageCapture.OutputFileOptions.Builder(
-                                    context.contentResolver,
-                                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                                    values
-                                ).build()
-                                capture.takePicture(output, ContextCompat.getMainExecutor(context),
-                                    object : ImageCapture.OnImageSavedCallback {
-                                        override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                                            isCapturing = false
-                                            Toast.makeText(context, "Foto tersimpan di Pictures/Ambatukamera", Toast.LENGTH_SHORT).show()
-                                        }
-                                        override fun onError(exception: ImageCaptureException) {
-                                            isCapturing = false
-                                            Toast.makeText(context, "Gagal mengambil foto: ${exception.message}", Toast.LENGTH_LONG).show()
-                                        }
+                            } else {
+                                val capture = imageCapture
+                                if (capture == null || isCapturing || isRecording) {
+                                    Toast.makeText(context, "Kamera sedang disiapkan", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    isCapturing = true
+                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.MediaColumns.DISPLAY_NAME, "AMBATUKAMERA_$stamp.jpg")
+                                        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Ambatukamera")
                                     }
-                                )
+                                    val output = ImageCapture.OutputFileOptions.Builder(
+                                        context.contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+                                    ).build()
+                                    capture.takePicture(output, ContextCompat.getMainExecutor(context),
+                                        object : ImageCapture.OnImageSavedCallback {
+                                            override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                                                isCapturing = false
+                                                Toast.makeText(context, "Foto tersimpan di Pictures/Ambatukamera", Toast.LENGTH_SHORT).show()
+                                            }
+                                            override fun onError(exception: ImageCaptureException) {
+                                                isCapturing = false
+                                                Toast.makeText(context, "Gagal mengambil foto: ${exception.message}", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Ink),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (mode == "VIDEO" && isRecording) Color(0xFFFF5252) else Color.White,
+                            contentColor = Ink
+                        ),
                         contentPadding = PaddingValues(0.dp)
                     ) { }
                 }
 
                 GlassIcon(Icons.Default.FlipCameraAndroid, "Ganti kamera") {
-                    lens = if (lens == CameraSelector.LENS_FACING_BACK) {
-                        CameraSelector.LENS_FACING_FRONT
-                    } else {
-                        CameraSelector.LENS_FACING_BACK
+                    if (!isRecording) {
+                        lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                        zoom = 1f
                     }
-                    zoom = 1f
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Text("HOLD STILL  •  CAPTURE THE MOMENT", color = Muted, fontSize = 9.sp, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (mode == "VIDEO") "TAP TO RECORD  •  TAP AGAIN TO STOP" else "TAP PREVIEW TO FOCUS  •  CAPTURE THE MOMENT",
+                color = Muted, fontSize = 9.sp, letterSpacing = 1.1.sp
+            )
         }
     }
 }
